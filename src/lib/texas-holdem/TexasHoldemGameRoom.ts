@@ -51,6 +51,7 @@ export interface TexasHoldemGameRoomEvents {
 }
 
 export interface GameRoomLike<T> {
+  hostId?: string;
   peerIdAsync: Promise<string>;
   listener: EventListener<GameRoomEvents<GameEvent<T>>>;
   emitEvent: (e: GameEvent<T>) => Promise<void>;
@@ -92,6 +93,7 @@ export interface BetEvent {
 export interface FoldEvent {
   type: 'action/fold';
   round: number;
+  whose?: string;
 }
 
 export type TexasHoldemTableEvent =
@@ -101,6 +103,7 @@ export type TexasHoldemTableEvent =
 
 class TexasHoldemRound {
   playersOrdered: Deferred<string[]> = new Deferred();
+  playersOrderedResolved?: string[] = undefined;
   initialFunds: Deferred<Map<string, number>> = new Deferred();
   knownCards: Array<Deferred<StandardCard>> = new Array(CARDS).fill({}).map(() => new Deferred());
 
@@ -108,6 +111,7 @@ class TexasHoldemRound {
   calledPlayers: Set<string> = new Set();
   foldPlayers: Set<string> = new Set();
   allInPlayers: Set<string> = new Set();
+  disconnectionFoldPendingPlayers: Set<string> = new Set();
 
   stage: Stage = Stage.PRE_FLOP;
   result?: WinningResult = undefined;
@@ -124,6 +128,7 @@ export class TexasHoldemGameRoom {
   private dataByRounds: Map<number, TexasHoldemRound> = new Map();
 
   private funds: Map<string, number> = new Map();
+  private readonly isHost: boolean;
 
   constructor(
     gameRoom: GameRoomLike<TexasHoldemTableEvent | any>,
@@ -131,11 +136,21 @@ export class TexasHoldemGameRoom {
   ) {
     this.gameRoom = gameRoom;
     this.mentalPokerGameRoom = mentalPokerGameRoom;
+    this.isHost = !this.gameRoom.hostId;
 
     this.propagate('connected');
     this.propagate('status');
     this.propagate('members');
     this.propagate('shuffled');
+
+    this.gameRoom.listener.on('members', this.lcm.register((members) => {
+      if (!this.isHost) {
+        return;
+      }
+      this.handleMembersChangedByHost(members).catch(error => {
+        console.error('Failed to auto-fold disconnected players.', error);
+      });
+    }, listener => this.gameRoom.listener.off('members', listener)));
 
     // mental poker event listeners
     mentalPokerGameRoom.listener.on('card', this.lcm.register(async (round, offset, card) => {
@@ -391,6 +406,7 @@ export class TexasHoldemGameRoom {
 
     const roundData = this.getOrCreateDataForRound(e.round);
     roundData.playersOrdered.resolve(e.players);
+    roundData.playersOrderedResolved = e.players;
     this.emitter.emit('players', e.round, e.players);
     roundData.initialFunds.resolve(new Map(this.funds));
 
@@ -471,12 +487,14 @@ export class TexasHoldemGameRoom {
   }
 
   private async handleFoldEvent(e: FoldEvent, who: string) {
+    const foldedPlayer = e.whose ?? who;
     const round = this.getOrCreateDataForRound(e.round);
+    round.disconnectionFoldPendingPlayers.delete(foldedPlayer);
     if (round.result) {
       return;
     }
-    round.foldPlayers.add(who);
-    this.emitter.emit('fold', e.round, who);
+    round.foldPlayers.add(foldedPlayer);
+    this.emitter.emit('fold', e.round, foldedPlayer);
 
     const playersLeft = (await round.playersOrdered.promise).filter(p => !round.foldPlayers.has(p));
     if (playersLeft.length === 1) {
@@ -493,7 +511,40 @@ export class TexasHoldemGameRoom {
       const newFundOfWinner = (this.funds.get(winner) ?? 0) + totalPotAmount;
       this.updateFundOfPlayer(winner, newFundOfWinner);
     } else {
-      await this.continueUnlessAllSet(e.round, round, who);
+      await this.continueUnlessAllSet(e.round, round, foldedPlayer);
+    }
+  }
+
+  private async handleMembersChangedByHost(members: string[]) {
+    for (let [roundNo, roundData] of Array.from(this.dataByRounds.entries())) {
+      if (roundData.result) {
+        continue;
+      }
+
+      const players = roundData.playersOrderedResolved;
+      if (!players) {
+        continue;
+      }
+
+      for (let player of players) {
+        if (members.includes(player)) {
+          continue;
+        }
+        if (roundData.foldPlayers.has(player) || roundData.disconnectionFoldPendingPlayers.has(player)) {
+          continue;
+        }
+
+        roundData.disconnectionFoldPendingPlayers.add(player);
+        await this.gameRoom.emitEvent({
+          type: 'public',
+          sender: await this.gameRoom.peerIdAsync,
+          data: {
+            type: 'action/fold',
+            round: roundNo,
+            whose: player,
+          },
+        });
+      }
     }
   }
 

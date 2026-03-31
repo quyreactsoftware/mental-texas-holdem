@@ -311,4 +311,34 @@ describe('TexasHoldemGameRoom with multiple players', () => {
       [1, 'host', { callAmount: 1 }],
     ]);
   });
+
+  testHostAndGuest('disconnecting player is auto-folded by host', async (
+    {
+      hostGameRoom,
+      hostTexasHoldemGameRoom,
+      guestTexasHoldemGameRoom,
+    }
+  ) => {
+    await hostTexasHoldemGameRoom.startNewRound({
+      initialFundAmount: 100,
+    });
+
+    const hostWinnerEvent = new Promise(resolve => {
+      hostTexasHoldemGameRoom.listener.once('winner', resolve);
+    });
+    const guestWinnerEvent = new Promise(resolve => {
+      guestTexasHoldemGameRoom.listener.once('winner', resolve);
+    });
+
+    hostGameRoom.listener.emit('members', ['host']);
+
+    await expect(hostWinnerEvent).resolves.toMatchObject({
+      how: 'LastOneWins',
+      winner: 'host',
+    });
+    await expect(guestWinnerEvent).resolves.toMatchObject({
+      how: 'LastOneWins',
+      winner: 'host',
+    });
+  });
 });

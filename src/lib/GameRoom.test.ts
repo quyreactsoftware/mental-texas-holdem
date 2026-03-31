@@ -124,10 +124,12 @@ describe('GameRoom', () => {
       new MockDataConnection(guestIds[1]),
     ];
     mockPeer.emit('connection', guestConns[0]);
+    guestConns[0].emit('data', {type: '_hello', playerId: guestIds[0]});
     expect(hostGameRoom.members.length).toBe(2);
     expect(hostGameRoom.members[1]).toBe(guestIds[0]);
 
     mockPeer.emit('connection', guestConns[1]);
+    guestConns[1].emit('data', {type: '_hello', playerId: guestIds[1]});
     expect(hostGameRoom.members.length).toBe(3);
     expect(hostGameRoom.members[2]).toBe(guestIds[1]);
 

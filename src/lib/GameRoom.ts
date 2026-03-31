@@ -56,10 +56,16 @@ export interface ReplayEvent<T> {
   events: Array<[PublicGameEvent<T>, string]>;
 }
 
+export interface HelloEvent {
+  type: '_hello';
+  playerId: string;
+}
+
 export type InternalEvent<T> =
   | MembersChangedEvent
   | PublicKeyEvent
   | EncryptedPrivateGameEvent
+  | HelloEvent
   | ReplayEvent<T>
 ;
 
@@ -72,6 +78,7 @@ export interface GameRoomEvents<T> {
 
 export type GameRoomOptions = {
   hostId?: string;
+  playerId?: string;
   modulusLength?: number;
 }
 
@@ -135,6 +142,9 @@ export default class GameRoom<T> {
 
   public peerId?: string;
   private peerIdDeferred = new Deferred<string>();
+  private connectionPeerId?: string;
+  private readonly playerIdByPeerId: Map<string, string> = new Map();
+  private readonly peerIdByPlayerId: Map<string, string> = new Map();
 
   public readonly hostId?: string;
 
@@ -165,11 +175,12 @@ export default class GameRoom<T> {
     this.hostConnectionPromise = new Promise<DataConnection | DataConnectionLike | null>((resolve, reject) => {
       peer.on('open', this.lcm.register(peerId => {
         console.debug(`Connected to the PeerJS server. (peerId = ${peerId}).`);
-        this.peerId = peerId;
-        this.peerIdDeferred.resolve(peerId);
+        this.connectionPeerId = peerId;
+        this.peerId = options?.playerId ?? peerId;
+        this.peerIdDeferred.resolve(this.peerId);
         this._status = 'PeerServerConnected';
         this.emitter.emit('status', this._status);
-        this.emitter.emit('connected', peerId);
+        this.emitter.emit('connected', this.peerId);
   
         if (!options?.hostId) {
           resolve(null);
@@ -182,6 +193,12 @@ export default class GameRoom<T> {
           console.debug(`Connected to the remote peer (${options.hostId}) successfully.`);
           this._status = 'HostConnected';
           this.emitter.emit('status', this._status);
+          this.sendMessageToHost({
+            type: '_hello',
+            playerId: this.peerId!,
+          }).catch(error => {
+            console.error('Failed to introduce player to host.', error);
+          });
           resolve(hostConn);
           return;
         });
@@ -222,6 +239,11 @@ export default class GameRoom<T> {
         conn.on('close', () => {
           console.debug(`The client connection is closed. (peerId = ${conn.peer}).`);
           this.guestConnectionPromises.delete(conn.peer);
+          const disconnectedPlayerId = this.playerIdByPeerId.get(conn.peer);
+          if (disconnectedPlayerId && this.peerIdByPlayerId.get(disconnectedPlayerId) === conn.peer) {
+            this.peerIdByPlayerId.delete(disconnectedPlayerId);
+          }
+          this.playerIdByPeerId.delete(conn.peer);
 
           const membersChangedEvent: MembersChangedEvent = {
             type: '_members',
@@ -230,22 +252,6 @@ export default class GameRoom<T> {
           this.sendMessageToAllGuests(membersChangedEvent);
           this.emitter.emit('members', this.members);
         });
-        const membersChangedEvent: MembersChangedEvent = {
-          type: '_members',
-          data: this.members,
-        };
-        this.sendMessageToAllGuests(membersChangedEvent);
-
-        // publish the host's public key again when there is a new guest
-        this.publishPublicKeyToSingleGuest(conn.peer);
-
-        const replayEvent: ReplayEvent<T> = {
-          type: '_replay',
-          events: [...this.publicEvents],
-        };
-        this.sendMessageToSingleGuest(conn.peer, replayEvent);
-
-        this.emitter.emit('members', this.members);
       }, listener => peer.off('connection', listener)));
 
       this.emitter.on('event', this.lcm.register((e: GameEvent<T>, whom: string) => {
@@ -280,7 +286,10 @@ export default class GameRoom<T> {
       return this.membersSyncedFromHost;
     }
     return this.peerId
-      ? [this.peerId, ...(Array.from(this.guestConnectionPromises.keys()) || [])]
+      ? [
+        this.peerId,
+        ...Array.from(new Set(this.playerIdByPeerId.values())).filter(playerId => playerId !== this.peerId),
+      ]
       : [];
   }
 
@@ -309,7 +318,8 @@ export default class GameRoom<T> {
   }
 
   private async sendMessageToSingleGuest(guestPeerId: string, data: any) {
-    const guestConn = this.guestConnectionPromises.get(guestPeerId);
+    const resolvedPeerId = this.peerIdByPlayerId.get(guestPeerId) ?? guestPeerId;
+    const guestConn = this.guestConnectionPromises.get(resolvedPeerId);
     if (!guestConn) {
       console.warn(`The message is dropped because the connection (peerId = ${guestPeerId}) is not found.`);
       console.debug(data);
@@ -324,6 +334,9 @@ export default class GameRoom<T> {
     if (this.guestConnectionPromises.size === 0) {
       return;
     }
+    const excludedConnectionPeerId = exceptPeerId
+      ? (this.peerIdByPlayerId.get(exceptPeerId) ?? exceptPeerId)
+      : undefined;
     if (exceptPeerId) {
       console.debug(`Sending a message to all the ${this.guestConnectionPromises.size} clients except the peer (peerId = ${exceptPeerId}).`);
     } else {
@@ -332,7 +345,7 @@ export default class GameRoom<T> {
     console.debug(data);
     for (const [peerId, guestConnectionPromise] of Array.from(this.guestConnectionPromises.entries())) {
       const guestConnection = await guestConnectionPromise;
-      if (guestConnection!.peer !== exceptPeerId) {
+      if (guestConnection!.peer !== excludedConnectionPeerId) {
         console.debug(`Sending a message to the client (peerId = ${peerId}):`);
         console.debug(data);
         await guestConnection!.send(data);
@@ -395,6 +408,8 @@ export default class GameRoom<T> {
             deferred.resolve(rsaPublicKeyPromise);
           }
           break;
+        case '_hello':
+          break;
         case '_encrypted':
           // decrypt using own private key and emit the decrypted PrivateGameEvent
           this.rsaKeyPairPromise.then(rsaKeyPair => {
@@ -428,6 +443,32 @@ export default class GameRoom<T> {
           this.sendMessageToAllGuests!(e, whom);
           this.emitter.emit('event', e, whom);
           break;
+        case '_hello': {
+          const previousPeerId = this.peerIdByPlayerId.get(e.playerId);
+          if (previousPeerId && previousPeerId !== whom) {
+            const previousGuestConn = this.guestConnectionPromises.get(previousPeerId);
+            previousGuestConn?.then(conn => conn.close());
+          }
+          this.playerIdByPeerId.set(whom, e.playerId);
+          this.peerIdByPlayerId.set(e.playerId, whom);
+
+          const membersChangedEvent: MembersChangedEvent = {
+            type: '_members',
+            data: this.members,
+          };
+          this.sendMessageToAllGuests(membersChangedEvent);
+
+          this.publishPublicKeyToSingleGuest(e.playerId);
+
+          const replayEvent: ReplayEvent<T> = {
+            type: '_replay',
+            events: [...this.publicEvents],
+          };
+          this.sendMessageToSingleGuest(e.playerId, replayEvent);
+
+          this.emitter.emit('members', this.members);
+          break;
+        }
         case '_publicKey':
           this.sendMessageToAllGuests!(e, whom);
           const rsaPublicKeyPromise = window.crypto.subtle.importKey(
@@ -492,7 +533,11 @@ export default class GameRoom<T> {
         return newDeferred;
       })();
       const recipientPublicKey = await recipientRsaKeyDeferred.promise;
-      const dataAsBuffer = new TextEncoder().encode(JSON.stringify(e));
+      const dataAsBytes = new TextEncoder().encode(JSON.stringify(e));
+      const dataAsBuffer = dataAsBytes.buffer.slice(
+        dataAsBytes.byteOffset,
+        dataAsBytes.byteOffset + dataAsBytes.byteLength,
+      );
       const encrypted = await encrypt(dataAsBuffer, recipientPublicKey);
       const encryptedHex = arrayBufferToHex(encrypted);
       const encryptedEvent: EncryptedPrivateGameEvent = {
