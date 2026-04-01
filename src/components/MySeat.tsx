@@ -21,6 +21,9 @@ export default function MySeat(props: {
   whoseTurnAndCallAmount: {
     whoseTurn: string;
     callAmount: number;
+    minimumBetAmount: number;
+    turnTimeoutSeconds: number;
+    turnDeadlineAt?: number;
   } | null;
   actions: {
     fireBet: (amount: number) => Promise<void>;

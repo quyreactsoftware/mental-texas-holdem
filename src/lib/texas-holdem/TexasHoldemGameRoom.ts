@@ -44,10 +44,22 @@ export interface TexasHoldemGameRoomEvents {
   fold: (round: number, who: string) => void;
   pot: (round: number, amount: number) => void;
 
-  whoseTurn: (round: number, whose: string | null, actionMeta?: {callAmount: number}) => void;
+  whoseTurn: (round: number, whose: string | null, actionMeta?: {
+    callAmount: number;
+    minimumBetAmount: number;
+    turnTimeoutSeconds: number;
+    turnDeadlineAt?: number;
+  }) => void;
   allSet: (round: number) => void;
   fund: (fund: number, previousFund: number | undefined, whose: string, borrowed?: boolean) => void;
   winner: (result: WinningResult) => void;
+  auditorState: (state: {
+    candidate: string | null;
+    approvals: string[];
+    rejections: string[];
+    selected: string | null;
+    eligible: boolean;
+  }) => void;
 }
 
 export interface GameRoomLike<T> {
@@ -68,7 +80,13 @@ export interface MentalPokerGameRoomLike {
 export interface TexasHoldemRoundSettings {
   bits?: number;
   initialFundAmount: number;
+  turnTimeoutSeconds?: number;
+  auditorId?: string;
 }
+
+const SMALL_BLIND = 1;
+const BIG_BLIND = 2;
+const DEFAULT_TURN_TIMEOUT_SECONDS = 10;
 
 enum Stage {
   PRE_FLOP = 0,
@@ -82,6 +100,17 @@ export interface NewRoundEvent {
   round: number;
   players: string[];
   settings: TexasHoldemRoundSettings;
+}
+
+export interface AuditorRequestEvent {
+  type: 'auditor/request';
+  candidate: string;
+}
+
+export interface AuditorVoteEvent {
+  type: 'auditor/vote';
+  candidate: string;
+  approve: boolean;
 }
 
 export interface BetEvent {
@@ -99,7 +128,9 @@ export interface FoldEvent {
 export type TexasHoldemTableEvent =
   | NewRoundEvent
   | BetEvent
-  | FoldEvent;
+  | FoldEvent
+  | AuditorRequestEvent
+  | AuditorVoteEvent;
 
 class TexasHoldemRound {
   playersOrdered: Deferred<string[]> = new Deferred();
@@ -108,10 +139,14 @@ class TexasHoldemRound {
   knownCards: Array<Deferred<StandardCard>> = new Array(CARDS).fill({}).map(() => new Deferred());
 
   pot: Map<string, number> = new Map();
+  stageBets: Map<string, number> = new Map();
   calledPlayers: Set<string> = new Set();
   foldPlayers: Set<string> = new Set();
   allInPlayers: Set<string> = new Set();
   disconnectionFoldPendingPlayers: Set<string> = new Set();
+
+  lastFullRaiseSize: number = BIG_BLIND;
+  turnTimeoutSeconds: number = DEFAULT_TURN_TIMEOUT_SECONDS;
 
   stage: Stage = Stage.PRE_FLOP;
   result?: WinningResult = undefined;
@@ -130,6 +165,14 @@ export class TexasHoldemGameRoom {
   private funds: Map<string, number> = new Map();
   private readonly isHost: boolean;
 
+  private turnTimeoutHandleByRound: Map<number, ReturnType<typeof setTimeout>> = new Map();
+  private currentTurnByRound: Map<number, string | null> = new Map();
+
+  private auditorCandidate: string | null = null;
+  private auditorApprovals: Set<string> = new Set();
+  private auditorRejections: Set<string> = new Set();
+  private auditorSelected: string | null = null;
+
   constructor(
     gameRoom: GameRoomLike<TexasHoldemTableEvent | any>,
     mentalPokerGameRoom: MentalPokerGameRoomLike,
@@ -144,6 +187,7 @@ export class TexasHoldemGameRoom {
     this.propagate('shuffled');
 
     this.gameRoom.listener.on('members', this.lcm.register((members) => {
+      this.emitAuditorState();
       if (!this.isHost) {
         return;
       }
@@ -170,12 +214,21 @@ export class TexasHoldemGameRoom {
         case 'action/fold':
           this.handleFoldEvent(data, who);
           break;
+        case 'auditor/request':
+          this.handleAuditorRequestEvent(data, who);
+          break;
+        case 'auditor/vote':
+          this.handleAuditorVoteEvent(data, who);
+          break;
       }
     }, listener => this.gameRoom.listener.off('event', listener)));
+
+    this.emitAuditorState();
   }
 
   async startNewRound(settings: TexasHoldemRoundSettings) {
-    const players: string[] = this.mentalPokerGameRoom.members;
+    const selectedAuditor = settings.auditorId ?? this.auditorSelected;
+    const players: string[] = this.mentalPokerGameRoom.members.filter(m => m !== selectedAuditor);
     if (players.length < 2) {
       throw new Error('There should be at least 2 players to start a new round.');
     }
@@ -200,10 +253,20 @@ export class TexasHoldemGameRoom {
       data: {
         type: 'newRound',
         round: this.round,
-        settings,
+        settings: {
+          ...settings,
+          turnTimeoutSeconds: settings.turnTimeoutSeconds ?? DEFAULT_TURN_TIMEOUT_SECONDS,
+          auditorId: selectedAuditor ?? undefined,
+        },
         players: playersOrdered,
       },
     });
+
+    this.auditorCandidate = null;
+    this.auditorApprovals.clear();
+    this.auditorRejections.clear();
+    this.auditorSelected = null;
+    this.emitAuditorState();
   }
 
   async bet(round: number, amount: number) {
@@ -229,11 +292,38 @@ export class TexasHoldemGameRoom {
     });
   }
 
+  async requestAuditor(candidate: string) {
+    await this.gameRoom.emitEvent({
+      type: 'public',
+      sender: await this.gameRoom.peerIdAsync,
+      data: {
+        type: 'auditor/request',
+        candidate,
+      },
+    });
+  }
+
+  async voteAuditor(candidate: string, approve: boolean) {
+    await this.gameRoom.emitEvent({
+      type: 'public',
+      sender: await this.gameRoom.peerIdAsync,
+      data: {
+        type: 'auditor/vote',
+        candidate,
+        approve,
+      },
+    });
+  }
+
   get listener(): EventListener<TexasHoldemGameRoomEvents> {
     return this.emitter;
   }
 
   close() {
+    for (let timeout of Array.from(this.turnTimeoutHandleByRound.values())) {
+      clearTimeout(timeout);
+    }
+    this.turnTimeoutHandleByRound.clear();
     this.lcm.close();
   }
 
@@ -405,6 +495,7 @@ export class TexasHoldemGameRoom {
     }
 
     const roundData = this.getOrCreateDataForRound(e.round);
+    roundData.turnTimeoutSeconds = e.settings.turnTimeoutSeconds ?? DEFAULT_TURN_TIMEOUT_SECONDS;
     roundData.playersOrdered.resolve(e.players);
     roundData.playersOrderedResolved = e.players;
     this.emitter.emit('players', e.round, e.players);
@@ -419,13 +510,21 @@ export class TexasHoldemGameRoom {
 
       await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[0], e.players[i]);
       await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[1], e.players[i]);
+
+      if (e.settings.auditorId) {
+        await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[0], e.settings.auditorId);
+        await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[1], e.settings.auditorId);
+      }
     }
 
-    await this.handleBet(e.round, 1, e.players[0], true); // sb bets 1
-    await this.handleBet(e.round, 2, e.players[1], true); // bb bets 2
+    await this.handleBet(e.round, SMALL_BLIND, e.players[0], true); // sb bets 1
+    await this.handleBet(e.round, BIG_BLIND, e.players[1], true); // bb bets 2
 
     const playerNextToBb = e.players[2 % e.players.length];
-    this.emitter.emit('whoseTurn', e.round, playerNextToBb, {callAmount: e.players.length === 2 ? 1 : 2});
+    this.emitWhoseTurn(e.round, roundData, playerNextToBb, {
+      callAmount: e.players.length === 2 ? SMALL_BLIND : BIG_BLIND,
+      minimumBetAmount: BIG_BLIND,
+    });
   }
 
   private async handleBetEvent(e: BetEvent, who: string) {
@@ -433,7 +532,7 @@ export class TexasHoldemGameRoom {
   }
 
   private async handleBet(roundNo: number, raisedAmount: number, who: string, isSbBbFirstBet?: boolean) {
-    if (raisedAmount < 0) { // FIXME must be N * BB
+    if (raisedAmount < 0) {
       console.warn(`Bet amount cannot be negative: ${raisedAmount}`);
       return;
     }
@@ -451,22 +550,43 @@ export class TexasHoldemGameRoom {
     }
     const pot = round.pot;
     const currentBetAmount = pot.get(who) ?? 0;
-    const leastTotalBetAmount = Array.from(pot.values()).reduce((a, b) => Math.max(a, b), 0);
+    const currentStageBetAmount = round.stageBets.get(who) ?? 0;
+    const leastTotalBetAmount = Array.from(round.stageBets.values()).reduce((a, b) => Math.max(a, b), 0);
+    const totalStageBetAmount = currentStageBetAmount + raisedAmount;
     const totalBetAmount = currentBetAmount + raisedAmount;
     const allin = fund === raisedAmount;
-    if (totalBetAmount < leastTotalBetAmount && !allin) { // if less but not all-in
+    if (totalStageBetAmount < leastTotalBetAmount && !allin) {
       console.warn(`Cannot bet ${raisedAmount} addition to ${currentBetAmount} because the least bet amount is ${leastTotalBetAmount}.`);
       return;
     }
 
+    if (!isSbBbFirstBet && totalStageBetAmount > leastTotalBetAmount) {
+      const raiseSize = leastTotalBetAmount === 0
+        ? totalStageBetAmount
+        : totalStageBetAmount - leastTotalBetAmount;
+      const minimumRaiseSize = leastTotalBetAmount === 0 ? BIG_BLIND : round.lastFullRaiseSize;
+      if (raiseSize < minimumRaiseSize && !allin) {
+        console.warn(`Invalid raise: ${raiseSize}. Minimum raise size is ${minimumRaiseSize}.`);
+        return;
+      }
+    }
+
     if (!isSbBbFirstBet) {
-      if (totalBetAmount === leastTotalBetAmount) {
+      if (totalStageBetAmount === leastTotalBetAmount) {
         // call or check
         round.calledPlayers.add(who);
       } else {
-        // raise
+        // bet or raise
         round.calledPlayers.clear();
         round.calledPlayers.add(who);
+
+        const raiseSize = leastTotalBetAmount === 0
+          ? totalStageBetAmount
+          : totalStageBetAmount - leastTotalBetAmount;
+        const minimumRaiseSize = leastTotalBetAmount === 0 ? BIG_BLIND : round.lastFullRaiseSize;
+        if (raiseSize >= minimumRaiseSize) {
+          round.lastFullRaiseSize = raiseSize;
+        }
       }
     }
 
@@ -475,6 +595,7 @@ export class TexasHoldemGameRoom {
     }
 
     pot.set(who, totalBetAmount);
+    round.stageBets.set(who, totalStageBetAmount);
     this.updateFundOfPlayer(who, fund - raisedAmount);
 
     this.emitter.emit('bet', roundNo, raisedAmount, who, allin);
@@ -568,7 +689,10 @@ export class TexasHoldemGameRoom {
       const everyOneElseIsAllinOrFolds = (players.length - roundData.allInPlayers.size - roundData.foldPlayers.size) <= 1;
       roundData.calledPlayers.clear();
       this.emitter.emit('allSet', round);
-      this.emitter.emit('whoseTurn', round, null);
+      this.emitWhoseTurn(round, roundData, null, {
+        callAmount: 0,
+        minimumBetAmount: BIG_BLIND,
+      });
 
       const cardOffsetsToShow: number[] = (() => {
         switch (roundData.stage) {
@@ -590,19 +714,136 @@ export class TexasHoldemGameRoom {
       if (everyOneElseIsAllinOrFolds || roundData.stage === Stage.RIVER) {
         await this.showdown(round, roundData);
       } else {
-        this.emitter.emit(
-          'whoseTurn',
-          round,
-          players.find(player => !roundData.allInPlayers.has(player) && !roundData.foldPlayers.has(player)) || null,
-          {callAmount: 0});
+        roundData.stageBets.clear();
+        roundData.lastFullRaiseSize = BIG_BLIND;
+        const nextStageFirst = players.find(player => !roundData.allInPlayers.has(player) && !roundData.foldPlayers.has(player)) || null;
+        this.emitWhoseTurn(round, roundData, nextStageFirst, {
+          callAmount: 0,
+          minimumBetAmount: BIG_BLIND,
+        });
       }
     } else {
-      const pot = roundData.pot;
-      const currentBetAmount = pot.get(whoseTurnNext) ?? 0;
-      const leastTotalBetAmount = Array.from(pot.values()).reduce((a, b) => Math.max(a, b), 0);
+      const currentBetAmount = roundData.stageBets.get(whoseTurnNext) ?? 0;
+      const leastTotalBetAmount = Array.from(roundData.stageBets.values()).reduce((a, b) => Math.max(a, b), 0);
       const callAmount = leastTotalBetAmount - currentBetAmount;
-      this.emitter.emit('whoseTurn', round, whoseTurnNext, {callAmount});
+      const minimumBetAmount = leastTotalBetAmount === 0
+        ? BIG_BLIND
+        : callAmount + roundData.lastFullRaiseSize;
+      this.emitWhoseTurn(round, roundData, whoseTurnNext, {
+        callAmount,
+        minimumBetAmount,
+      });
     }
+  }
+
+  private emitWhoseTurn(
+    round: number,
+    roundData: TexasHoldemRound,
+    whose: string | null,
+    actionMeta: { callAmount: number; minimumBetAmount: number }
+  ) {
+    const previousTimer = this.turnTimeoutHandleByRound.get(round);
+    if (previousTimer) {
+      clearTimeout(previousTimer);
+      this.turnTimeoutHandleByRound.delete(round);
+    }
+
+    this.currentTurnByRound.set(round, whose);
+
+    const turnDeadlineAt = whose
+      ? Date.now() + roundData.turnTimeoutSeconds * 1000
+      : undefined;
+    this.emitter.emit('whoseTurn', round, whose, {
+      ...actionMeta,
+      turnTimeoutSeconds: roundData.turnTimeoutSeconds,
+      turnDeadlineAt,
+    });
+
+    if (!whose || !this.isHost || roundData.result) {
+      return;
+    }
+
+    const timeout = setTimeout(async () => {
+      if (this.currentTurnByRound.get(round) !== whose || roundData.result) {
+        return;
+      }
+
+      await this.gameRoom.emitEvent({
+        type: 'public',
+        sender: await this.gameRoom.peerIdAsync,
+        data: {
+          type: 'action/fold',
+          round,
+          whose,
+        },
+      });
+    }, roundData.turnTimeoutSeconds * 1000);
+    this.turnTimeoutHandleByRound.set(round, timeout);
+  }
+
+  private handleAuditorRequestEvent(e: AuditorRequestEvent, who: string) {
+    if (!this.hasAuditorEligibility()) {
+      return;
+    }
+    if (!this.mentalPokerGameRoom.members.includes(e.candidate)) {
+      return;
+    }
+    if (who !== e.candidate) {
+      return;
+    }
+
+    this.auditorCandidate = e.candidate;
+    this.auditorSelected = null;
+    this.auditorApprovals.clear();
+    this.auditorRejections.clear();
+    this.emitAuditorState();
+  }
+
+  private handleAuditorVoteEvent(e: AuditorVoteEvent, who: string) {
+    if (!this.hasAuditorEligibility()) {
+      return;
+    }
+    if (!this.auditorCandidate || e.candidate !== this.auditorCandidate) {
+      return;
+    }
+    if (who === this.auditorCandidate) {
+      return;
+    }
+    if (!this.mentalPokerGameRoom.members.includes(who)) {
+      return;
+    }
+
+    if (e.approve) {
+      this.auditorApprovals.add(who);
+      this.auditorRejections.delete(who);
+    } else {
+      this.auditorRejections.add(who);
+      this.auditorApprovals.delete(who);
+    }
+
+    const membersToApprove = this.mentalPokerGameRoom.members.filter(m => m !== this.auditorCandidate);
+    const allApproved = membersToApprove.every(m => this.auditorApprovals.has(m));
+    if (allApproved) {
+      this.auditorSelected = this.auditorCandidate;
+      this.auditorCandidate = null;
+      this.auditorApprovals.clear();
+      this.auditorRejections.clear();
+    }
+    this.emitAuditorState();
+  }
+
+  private hasAuditorEligibility() {
+    return this.mentalPokerGameRoom.members.length > 3;
+  }
+
+  private emitAuditorState() {
+    this.emitter.emit('auditorState', {
+      candidate: this.auditorCandidate,
+      approvals: Array.from(this.auditorApprovals),
+      rejections: Array.from(this.auditorRejections),
+      selected: this.auditorSelected,
+      eligible: this.hasAuditorEligibility(),
+    });
   }
 
   private async showdown(round: number, roundData: TexasHoldemRound) {

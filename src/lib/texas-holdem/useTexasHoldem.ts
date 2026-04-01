@@ -202,12 +202,24 @@ function useHoles(round: number | undefined, myPlayerId: string | undefined) {
 }
 
 function useWhoseTurnAndCallAmount(round: number | undefined) {
-  const [whoseTurnPerRound, setWhoseTurnPerRound] = useState<Map<number, { whoseTurn: string, callAmount: number } | null>>(new Map());
+  const [whoseTurnPerRound, setWhoseTurnPerRound] = useState<Map<number, {
+    whoseTurn: string;
+    callAmount: number;
+    minimumBetAmount: number;
+    turnTimeoutSeconds: number;
+    turnDeadlineAt?: number;
+  } | null>>(new Map());
   useEffect(() => {
-    const whoseTurnListener = (round: number, whoseTurn: string | null, actionMeta?: { callAmount: number }) => {
+    const whoseTurnListener: TexasHoldemGameRoomEvents['whoseTurn'] = (round, whoseTurn, actionMeta) => {
       setWhoseTurnPerRound(prev => {
         const next = new Map(prev);
-        next.set(round, whoseTurn ? { whoseTurn, callAmount: actionMeta?.callAmount ?? 0 } : null);
+        next.set(round, whoseTurn ? {
+          whoseTurn,
+          callAmount: actionMeta?.callAmount ?? 0,
+          minimumBetAmount: actionMeta?.minimumBetAmount ?? 2,
+          turnTimeoutSeconds: actionMeta?.turnTimeoutSeconds ?? 10,
+          turnDeadlineAt: actionMeta?.turnDeadlineAt,
+        } : null);
         return next;
       });
     };
@@ -218,6 +230,34 @@ function useWhoseTurnAndCallAmount(round: number | undefined) {
   }, []);
 
   return useMemo(() => round ? whoseTurnPerRound.get(round) ?? null : null, [round, whoseTurnPerRound]);
+}
+
+function useAuditorState() {
+  const [auditorState, setAuditorState] = useState<{
+    candidate: string | null;
+    approvals: string[];
+    rejections: string[];
+    selected: string | null;
+    eligible: boolean;
+  }>({
+    candidate: null,
+    approvals: [],
+    rejections: [],
+    selected: null,
+    eligible: false,
+  });
+
+  useEffect(() => {
+    const auditorListener: TexasHoldemGameRoomEvents['auditorState'] = (nextState) => {
+      setAuditorState(nextState);
+    };
+    TexasHoldem.listener.on('auditorState', auditorListener);
+    return () => {
+      TexasHoldem.listener.off('auditorState', auditorListener);
+    };
+  }, []);
+
+  return auditorState;
 }
 
 function usePotAmount() {
@@ -419,6 +459,7 @@ export default function useTexasHoldem() {
   } = useHoles(currentRound, myPlayerId);
 
   const whoseTurnAndCallAmount = useWhoseTurnAndCallAmount(currentRound);
+  const auditorState = useAuditorState();
 
   const fireBet = useCallback(async (amount: number) => {
     if (!currentRound) {
@@ -443,8 +484,21 @@ export default function useTexasHoldem() {
     await TexasHoldem.startNewRound({
       bits: settings?.bits,
       initialFundAmount: settings?.initialFundAmount ?? 100,
+      turnTimeoutSeconds: settings?.turnTimeoutSeconds ?? 10,
+      auditorId: settings?.auditorId,
     });
   };
+
+  const requestAuditor = useCallback(async () => {
+    if (!myPlayerId) {
+      return;
+    }
+    await TexasHoldem.requestAuditor(myPlayerId);
+  }, [myPlayerId]);
+
+  const voteAuditor = useCallback(async (candidate: string, approve: boolean) => {
+    await TexasHoldem.voteAuditor(candidate, approve);
+  }, []);
 
   const {
     lastWinningResult,
@@ -473,9 +527,12 @@ export default function useTexasHoldem() {
     myBetAmount,
     lastWinningResult,
     actionsDone,
+    auditorState,
     actions: {
       fireBet,
       fireFold,
+      requestAuditor,
+      voteAuditor,
     },
   };
 }

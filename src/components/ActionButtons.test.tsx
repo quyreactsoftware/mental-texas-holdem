@@ -7,6 +7,8 @@ test('rendering does not crash', () => {
     potAmount={100}
     bankroll={30}
     callAmount={10}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -17,6 +19,8 @@ test('check is displayed when callAmount is zero', () => {
     potAmount={100}
     bankroll={30}
     callAmount={0}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -29,6 +33,8 @@ test('call is displayed when callAmount is greater than zero', () => {
     potAmount={100}
     bankroll={30}
     callAmount={1}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -46,6 +52,8 @@ test('raising half pot', () => {
     potAmount={potAmount}
     bankroll={30}
     callAmount={1}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={fireBet}
     fireFold={() => {}}
   />);
@@ -62,6 +70,8 @@ test('raising half pot is not displayed', () => {
     potAmount={100}
     bankroll={30}
     callAmount={51}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -79,6 +89,8 @@ test('raising one pot', () => {
     potAmount={potAmount}
     bankroll={30}
     callAmount={100}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={fireBet}
     fireFold={() => {}}
   />);
@@ -95,6 +107,8 @@ test('raising one pot is not displayed', () => {
     potAmount={100}
     bankroll={30}
     callAmount={101}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -112,6 +126,8 @@ test('raising double pot', () => {
     potAmount={potAmount}
     bankroll={30}
     callAmount={200}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={fireBet}
     fireFold={() => {}}
   />);
@@ -128,6 +144,8 @@ test('raising double pot is not displayed', () => {
     potAmount={100}
     bankroll={30}
     callAmount={201}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);
@@ -144,6 +162,8 @@ test('all-in', () => {
     potAmount={100}
     bankroll={30}
     callAmount={31}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={fireBet}
     fireFold={() => {}}
   />);
@@ -163,6 +183,8 @@ test('fold is displayed when callAmount is greater than zero', () => {
     potAmount={100}
     bankroll={30}
     callAmount={1}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={fireFold}
   />);
@@ -178,6 +200,8 @@ test('fold is not displayed when callAmount is zero', () => {
     potAmount={100}
     bankroll={30}
     callAmount={0}
+    minimumBetAmount={2}
+    turnTimeoutSeconds={10}
     fireBet={() => {}}
     fireFold={() => {}}
   />);

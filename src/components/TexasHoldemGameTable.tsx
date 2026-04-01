@@ -30,6 +30,7 @@ export default function TexasHoldemGameTable() {
     potAmount,
     lastWinningResult,
     actionsDone,
+    auditorState,
     actions,
   } = useTexasHoldem();
 
@@ -96,6 +97,9 @@ export default function TexasHoldemGameTable() {
         currentRoundFinished={currentRoundFinished}
         lastWinningResult={lastWinningResult}
         startGame={startGame}
+        auditorState={auditorState}
+        requestAuditor={actions.requestAuditor}
+        voteAuditor={actions.voteAuditor}
       />
       <MySeat
         playerId={playerId}

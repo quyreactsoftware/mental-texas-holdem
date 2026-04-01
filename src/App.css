@@ -619,8 +619,37 @@ select {
 .actions {
   margin-bottom: 25px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-around;
   align-items: stretch;
+}
+
+.actions .turn-timer {
+  width: 100%;
+  height: 6px;
+  background-color: rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  margin: 4px 8px 10px 8px;
+  overflow: hidden;
+}
+
+.actions .turn-timer .turn-timer-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #54e17d, #f6d860, #f05f57);
+  transition: width 90ms linear;
+}
+
+.actions .action-bet-input-group {
+  width: 100%;
+  margin: 0 8px 10px 8px;
+}
+
+.actions .action-bet-input-group label {
+  color: #f6f6f6;
+}
+
+.actions .action-bet-input-group .action-button {
+  margin: 6px 0 0 0;
 }
 
 .action-button {

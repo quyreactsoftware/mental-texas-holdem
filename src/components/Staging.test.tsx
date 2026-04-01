@@ -6,6 +6,15 @@ test('rendering does not crash', () => {
     round={1}
     playerId={'player1'}
     members={[]}
+    auditorState={{
+      candidate: null,
+      approvals: [],
+      rejections: [],
+      selected: null,
+      eligible: false,
+    }}
+    requestAuditor={() => Promise.resolve()}
+    voteAuditor={() => Promise.resolve()}
     startGame={() => {}}
   />);
 });
