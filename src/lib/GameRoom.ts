@@ -176,7 +176,11 @@ export default class GameRoom<T> {
       peer.on('open', this.lcm.register(peerId => {
         console.debug(`Connected to the PeerJS server. (peerId = ${peerId}).`);
         this.connectionPeerId = peerId;
-        this.peerId = options?.playerId ?? peerId;
+        if (options?.playerId && options.playerId !== peerId) {
+          console.warn(`Requested playerId ${options.playerId} but connected as ${peerId}.`);
+        }
+        // Always use the actual PeerJS id for room routing/invites.
+        this.peerId = peerId;
         this.peerIdDeferred.resolve(this.peerId);
         this._status = 'PeerServerConnected';
         this.emitter.emit('status', this._status);
@@ -263,7 +267,16 @@ export default class GameRoom<T> {
 
     peer.on('close', () => {
       this._status = 'Closed';
+      console.debug('Peer connection closed.');
       this.emitter.emit('status', this._status);
+    });
+
+    peer.on('error', (error) => {
+      console.error('Peer error:', error);
+    });
+
+    peer.on('disconnected', (currentId) => {
+      console.debug(`Peer disconnected (id: ${currentId}).`);
     });
   }
 

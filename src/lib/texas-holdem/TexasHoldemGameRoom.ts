@@ -64,6 +64,9 @@ export interface TexasHoldemGameRoomEvents {
 
 export interface GameRoomLike<T> {
   hostId?: string;
+  status?: GameRoomStatus;
+  peerId?: string;
+  members?: string[];
   peerIdAsync: Promise<string>;
   listener: EventListener<GameRoomEvents<GameEvent<T>>>;
   emitEvent: (e: GameEvent<T>) => Promise<void>;
@@ -317,6 +320,18 @@ export class TexasHoldemGameRoom {
 
   get listener(): EventListener<TexasHoldemGameRoomEvents> {
     return this.emitter;
+  }
+
+  get status(): GameRoomStatus {
+    return this.gameRoom.status ?? 'NotReady';
+  }
+
+  get peerId(): string | undefined {
+    return this.gameRoom.peerId;
+  }
+
+  get members(): string[] {
+    return this.gameRoom.members ?? this.mentalPokerGameRoom.members ?? [];
   }
 
   close() {

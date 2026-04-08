@@ -79,6 +79,59 @@ potentially causing network latency during deck shuffling if the key length is t
 
 If you find any bugs or have suggestions, please feel free to [open an issue](https://github.com/predatorray/mental-texas-holdem/issues/new).
 
+## Local Multi-Browser Testing
+
+To test multiple local users reliably, run a local PeerJS signaling server and point the app to it.
+
+1. Start signaling server (repo-local implementation):
+
+```bash
+npm run signaling:start
+```
+
+1. Create `.env.local` at the project root:
+
+```bash
+REACT_APP_PEER_HOST=localhost
+REACT_APP_PEER_PORT=9000
+REACT_APP_PEER_PATH=/peerjs
+REACT_APP_PEER_SECURE=false
+```
+
+1. Start the app:
+
+```bash
+npm start
+```
+
+1. Open multiple browser windows/profiles and use different player ids:
+
+- Host: `http://localhost:3000/?playerId=host`
+- Player 2: `http://localhost:3000/?playerId=p2&gameRoomId=<hostRoomId>`
+- Player 3: `http://localhost:3000/?playerId=p3&gameRoomId=<hostRoomId>`
+
+If you share a room link with other devices/people, do not use `localhost` in the URL they open.
+Use your machine IP instead (for example, `http://192.168.1.20:3000`) and run the app bound to all interfaces:
+
+```bash
+HOST=0.0.0.0 npm start
+```
+
+The invitation link now includes `peerHost`, `peerPort`, and related params so guests connect to the same signaling server.
+
+Tips:
+- You can use normal window + incognito + another browser for easy isolation.
+- To force a temporary random id on a tab, append `&noPersistPlayerId=1`.
+
+You can override signaling server runtime options with environment variables before starting the signaling server:
+
+```bash
+PEER_SIGNALING_HOST=0.0.0.0
+PEER_SIGNALING_PORT=9000
+PEER_SIGNALING_PATH=/peerjs
+PEER_SIGNALING_KEY=peerjs
+```
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

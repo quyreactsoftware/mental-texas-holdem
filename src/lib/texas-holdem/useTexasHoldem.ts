@@ -6,7 +6,7 @@ import {TexasHoldemGameRoomEvents, TexasHoldemRoundSettings, WinningResult} from
 import { v4 as uuidv4 } from 'uuid';
 
 function useMyPlayerId() {
-  const [peerId, setPeerId] = useState<string>();
+  const [peerId, setPeerId] = useState<string | undefined>(() => TexasHoldem.peerId);
   useEffect(() => {
     const peerIdListener = (peerIdAssigned: string) => setPeerId(peerIdAssigned);
     TexasHoldem.listener.on('connected', peerIdListener);
@@ -18,7 +18,7 @@ function useMyPlayerId() {
 }
 
 function useStatus() {
-  const [status, setStatus] = useState<GameRoomStatus>('NotReady');
+  const [status, setStatus] = useState<GameRoomStatus>(() => TexasHoldem.status);
   useEffect(() => {
     const statusListener = (statusChanged: GameRoomStatus) => setStatus(statusChanged);
     TexasHoldem.listener.on('status', statusListener);
@@ -30,7 +30,7 @@ function useStatus() {
 }
 
 function useGameSetup() {
-  const [members, setMembers] = useState<string[]>([]);
+  const [members, setMembers] = useState<string[]>(() => [...TexasHoldem.members]);
 
   useEffect(() => {
     const membersListener = (membersUpdated: string[]) => {

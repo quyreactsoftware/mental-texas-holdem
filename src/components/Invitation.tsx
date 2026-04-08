@@ -6,9 +6,20 @@ import {useTimeout} from "../lib/utils";
 export default function Invitation(props: DataTestIdAttributes & {
   hostPlayerId: string;
 }) {
-  const roomLink = HostId
-    ? window.location.href
-    : `${window.location.href}?gameRoomId=${props.hostPlayerId}`;
+  const roomUrl = new URL(window.location.href);
+
+  // Ensure invitees do not reuse the host player's identity from query params.
+  roomUrl.searchParams.delete('playerId');
+  roomUrl.searchParams.delete('noPersistPlayerId');
+  roomUrl.searchParams.set('gameRoomId', props.hostPlayerId);
+
+  // Include signaling options in the link so guests can connect to the same signaling server.
+  roomUrl.searchParams.set('peerHost', window.location.hostname);
+  roomUrl.searchParams.set('peerPort', process.env.REACT_APP_PEER_PORT?.trim() || '9000');
+  roomUrl.searchParams.set('peerPath', process.env.REACT_APP_PEER_PATH?.trim() || '/peerjs');
+  roomUrl.searchParams.set('peerSecure', process.env.REACT_APP_PEER_SECURE?.trim() || 'false');
+
+  const roomLink = HostId ? window.location.href : roomUrl.toString();
 
   const [copied, setCopied] = useState(false);
   useTimeout(useCallback(() => {

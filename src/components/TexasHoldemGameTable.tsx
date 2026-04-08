@@ -14,6 +14,7 @@ import Opponents from "./Opponents";
 
 export default function TexasHoldemGameTable() {
   const {
+    peerState,
     playerId,
     members,
     players,
@@ -58,6 +59,28 @@ export default function TexasHoldemGameTable() {
   } = useChatRoom();
 
   const eventLogs = useEventLogs();
+
+  if (!playerId) {
+    return (
+      <div className="App" data-testid="connection-pending">
+        <GithubProjectLink/>
+        <div className="staging host" style={{maxWidth: 520, margin: '120px auto'}}>
+          <h4>Connecting to signaling server...</h4>
+          <p>Current status: <strong>{peerState}</strong></p>
+          <div style={{fontSize: 12, color: '#666', marginTop: 20, textAlign: 'left', backgroundColor: '#f5f5f5', padding: 12, borderRadius: 4}}>
+            <strong>Debug info:</strong><br/>
+            Signaling server expected at: <code>http://localhost:9000/peerjs</code><br/>
+            Make sure:<br/>
+            &#8226; Local signaling server is running: <code>npm run signaling:start</code><br/>
+            &#8226; .env.local has correct settings (REACT_APP_PEER_HOST=localhost, REACT_APP_PEER_PORT=9000)<br/>
+            &#8226; You restarted <code>npm start</code> after changing .env.local<br/>
+            <br/>
+            Check browser console (F12) DevTools for detailed connection errors.
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="App">
