@@ -265,11 +265,7 @@ export class TexasHoldemGameRoom {
       },
     });
 
-    this.auditorCandidate = null;
-    this.auditorApprovals.clear();
-    this.auditorRejections.clear();
-    this.auditorSelected = null;
-    this.emitAuditorState();
+    this.resetAuditorState();
   }
 
   async bet(round: number, amount: number) {
@@ -451,6 +447,7 @@ export class TexasHoldemGameRoom {
           round,
           showdown: result,
         });
+        this.resetAuditorState();
 
         const awards = this.calculateAwards(roundData, result);
         for (let [winner, award] of Array.from(awards.entries())) {
@@ -529,6 +526,14 @@ export class TexasHoldemGameRoom {
       if (e.settings.auditorId) {
         await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[0], e.settings.auditorId);
         await this.mentalPokerGameRoom.dealCard(e.round, holeOffsets[1], e.settings.auditorId);
+      }
+    }
+
+    // Deal all 5 community card slots to the auditor so they can see
+    // the board face-up from the beginning of the round.
+    if (e.settings.auditorId) {
+      for (let boardOffset = 0; boardOffset < 5; boardOffset++) {
+        await this.mentalPokerGameRoom.dealCard(e.round, boardOffset, e.settings.auditorId);
       }
     }
 
@@ -643,6 +648,7 @@ export class TexasHoldemGameRoom {
       };
       round.result = result;
       this.emitter.emit('winner', result);
+      this.resetAuditorState();
       const totalPotAmount = Array.from(round.pot.values()).reduce((m1, m2) => m1 + m2, 0);
       const newFundOfWinner = (this.funds.get(winner) ?? 0) + totalPotAmount;
       this.updateFundOfPlayer(winner, newFundOfWinner);
@@ -859,6 +865,14 @@ export class TexasHoldemGameRoom {
       selected: this.auditorSelected,
       eligible: this.hasAuditorEligibility(),
     });
+  }
+
+  private resetAuditorState() {
+    this.auditorCandidate = null;
+    this.auditorApprovals.clear();
+    this.auditorRejections.clear();
+    this.auditorSelected = null;
+    this.emitAuditorState();
   }
 
   private async showdown(round: number, roundData: TexasHoldemRound) {

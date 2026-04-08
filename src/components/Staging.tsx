@@ -101,6 +101,48 @@ export default function Staging(props: {
         props.round ? (
           <>
             <Invitation hostPlayerId={props.playerId} />
+            {
+              auditorState.eligible && (
+                <div className="input-group" data-testid="auditor-control-panel">
+                  <label>Auditor</label>
+                  {
+                    !auditorState.candidate && !selectedAuditor && (
+                      <button
+                        className="action-button"
+                        onClick={() => requestAuditor().catch(e => console.error(e))}
+                        data-testid="request-auditor-button"
+                      >Request me as auditor</button>
+                    )
+                  }
+                  {
+                    auditorState.candidate && (
+                      <p data-testid="auditor-candidate-text">{auditorState.candidate} requested to be auditor.</p>
+                    )
+                  }
+                  {
+                    canVote && auditorState.candidate && (
+                      <div className="input-group">
+                        <button
+                          className="action-button"
+                          onClick={() => voteAuditor(auditorState.candidate as string, true).catch(e => console.error(e))}
+                          data-testid="approve-auditor-button"
+                        >Approve</button>
+                        <button
+                          className="action-button"
+                          onClick={() => voteAuditor(auditorState.candidate as string, false).catch(e => console.error(e))}
+                          data-testid="reject-auditor-button"
+                        >Reject</button>
+                      </div>
+                    )
+                  }
+                  {
+                    selectedAuditor && (
+                      <p data-testid="selected-auditor-text">Selected auditor: {selectedAuditor}</p>
+                    )
+                  }
+                </div>
+              )
+            }
             {enoughMembersToPlay
               ? <button
                 className="action-button start-button"
